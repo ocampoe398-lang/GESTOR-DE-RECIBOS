@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Build output (.exe installers)
+dist/
+
+# Company / user runtime data (NEVER commit real employees, signatures, tokens or PDFs)
+data/
+output/
+.wwebjs_auth/
+.wwebjs_cache/
+
+# Archives & logs
+*.zip
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

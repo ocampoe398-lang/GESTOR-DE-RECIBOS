@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gestor de Recibos de Sueldo</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge" id="brandBadge">GR</div>
+        <div>
+          <h1 id="brandTitle">Gestor de Recibos</h1>
+          <p>Firma, división y envío de recibos de sueldo por WhatsApp</p>
+        </div>
+      </div>
+      <nav class="tabs" id="mainTabs">
+        <button class="tab active" data-tab="procesar">1. Procesar y Enviar</button>
+        <button class="tab" data-tab="empleados">2. Padrón de Empleados <span class="pill" id="empCountBadge">0</span></button>
+        <button class="tab" data-tab="firma">3. Empresa y Firma</button>
+        <button class="tab" data-tab="whatsapp">4. Config. WhatsApp</button>
+        <button class="tab tab-exit" id="btnShutdownApp" type="button" title="Apaga el servidor en segundo plano y cierra la aplicación">⏻ Salir</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== TAB 1: PROCESAR Y ENVIAR ==================== -->
+    <section class="tab-panel active" id="tab-procesar">
+      <div class="grid-top">
+        <!-- Upload Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Cargar PDF del Estudio Contable</h2>
+            <div class="batch-picker">
+              <label for="batchSelect">Lote guardado:</label>
+              <select id="batchSelect">
+                <option value="">— Seleccionar lote anterior —</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="dropzone" id="pdfDropzone">
+            <input type="file" id="pdfFileInput" accept="application/pdf" hidden />
+            <div class="dropzone-icon">📄</div>
+            <div class="dropzone-title">Arrastrá el PDF con todos los recibos acá o hacé clic para buscarlo</div>
+            <div class="dropzone-sub">Se extraerán automáticamente Nombre, Legajo, CUIL y Período de cada hoja, y se aplicará la firma en "FIRMA DEL EMPLEADOR".</div>
+            <button type="button" class="btn btn-primary" id="btnPickPdf">Elegir archivo PDF</button>
+          </div>
+
+          <div id="processingBanner" class="banner banner-info hidden">
+            Procesando páginas, aplicando firma transparente y generando archivos individuales...
+          </div>
+        </div>
+
+        <!-- Quick Signature Calibration Card (visible once a batch is loaded) -->
+        <div class="card hidden" id="calibrationCard">
+          <div class="card-header">
+            <div>
+              <h2>Ajuste en directo de la firma</h2>
+              <p class="muted">Mové los controles o arrastrá la firma directamente con el mouse sobre el recibo para ver el cambio al instante.</p>
+            </div>
+            <div class="batch-actions">
+              <button class="btn btn-sm btn-secondary" id="btnFocusSigZone">🔍 Enfocar zona de firma</button>
+              <button class="btn btn-sm btn-secondary" id="btnResetSigPos">↺ Restablecer</button>
+            </div>
+          </div>
+          <div class="calib-grid">
+            <div class="calib-controls">
+              <label>
+                <div class="slider-head">
+                  <span>Desplazamiento horizontal (X)</span>
+                  <span class="slider-val"><strong id="valOffsetX">0</strong> pt</span>
+                </div>
+                <input type="range" id="rngOffsetX" min="-150" max="150" step="1" value="0" />
+              </label>
+              <label>
+                <div class="slider-head">
+                  <span>Altura sobre la línea (Y)</span>
+                  <span class="slider-val"><strong id="valOffsetY">4</strong> pt</span>
+                </div>
+                <input type="range" id="rngOffsetY" min="-50" max="100" step="1" value="4" />
+              </label>
+              <label>
+                <div class="slider-head">
+                  <span>Tamaño / Ancho de la firma</span>
+                  <span class="slider-val"><strong id="valWidth">76</strong> pt</span>
+                </div>
+                <input type="range" id="rngWidth" min="40" max="240" step="1" value="76" />
+              </label>
+              <label>
+                <div class="slider-head">
+                  <span>Opacidad</span>
+                  <span class="slider-val"><strong id="valOpacity">100%</strong></span>
+                </div>
+                <input type="range" id="rngOpacity" min="30" max="100" step="2" value="100" />
+              </label>
+              <div class="calib-actions">
+                <button class="btn btn-primary" style="width:100%" id="btnRegenerateBatch">💾 Guardar posición y refirmar los PDFs</button>
+              </div>
+              <p class="hint">Los cambios se reflejan en vivo sin recargar. Cuando te guste cómo queda, presioná <strong>Guardar posición y refirmar los PDFs</strong> para aplicarlo a los 27 recibos.</p>
+            </div>
+            <div class="calib-live-stage" id="calibLiveStage">
+              <div class="calib-loading" id="calibLoading">Cargando vista previa interactiva...</div>
+              <div class="calib-canvas-wrap hidden" id="calibCanvasWrap">
+                <canvas id="calibCanvas"></canvas>
+                <img id="calibSigOverlay" alt="Firma en vivo" draggable="false" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Batch Summary + Dispatch Table -->
+      <div class="card hidden" id="batchResultCard">
+        <!-- Aurora Hero + Live Progress Ring -->
+        <div class="aurora-hero-grid">
+          <div class="aurora-hero-box">
+            <div>
+              <div class="hero-eyebrow">Lote activo · Recibos firmados y separados automáticamente</div>
+              <h2 id="batchTitle" style="margin:4px 0 2px;font-size:21px;font-weight:800">Lote procesado</h2>
+              <p class="muted" id="batchSubtitle"></p>
+            </div>
+            <div class="batch-actions">
+              <button class="btn btn-success" id="btnSendSelected">🚀 Enviar seleccionados por WhatsApp</button>
+              <button class="btn btn-secondary" id="btnDownloadZip">📦 Descargar (.ZIP)</button>
+              <button class="btn btn-secondary" id="btnOpenFolder">📁 Abrir carpeta</button>
+              <button type="button" class="channel-pill" id="activeChannelPill" title="Ver o cambiar conexión de WhatsApp">WhatsApp: verificando...</button>
+            </div>
+          </div>
+
+          <div class="aurora-ring-box">
+            <div class="progress-ring" id="auroraRing">
+              <div class="progress-ring-inner">
+                <strong id="kpiTotal">0</strong>
+                <span>PDFs</span>
+              </div>
+            </div>
+            <div class="ring-legend">
+              <div class="ring-stat"><span class="dot dot-sent"></span><span>Enviados:</span> <strong id="kpiSent">0</strong></div>
+              <div class="ring-stat"><span class="dot dot-ready"></span><span>Listos:</span> <strong id="kpiReady">0</strong></div>
+              <div class="ring-stat"><span class="dot dot-warn"></span><span>Sin tel.:</span> <strong id="kpiNoPhone">0</strong></div>
+              <div class="ring-stat"><span class="dot dot-err"></span><span>Errores:</span> <strong id="kpiErr">0</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Send Progress Bar -->
+        <div class="progress-box hidden" id="sendProgressBox">
+          <div class="progress-top">
+            <span id="sendProgressText">Enviando recibos...</span>
+            <button class="btn btn-sm btn-danger" id="btnStopSend">Detener envío</button>
+          </div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="sendProgressFill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Filter & Selection Controls -->
+        <div class="table-toolbar">
+          <div class="toolbar-left">
+            <button class="btn btn-sm btn-secondary" id="btnSelectPending">Seleccionar pendientes con teléfono</button>
+            <button class="btn btn-sm btn-secondary" id="btnSelectNone">Deseleccionar todos</button>
+          </div>
+          <input type="search" id="batchSearch" class="search-input" placeholder="Buscar por nombre, legajo o CUIL..." />
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:36px"><input type="checkbox" id="chkAllItems" /></th>
+                <th style="width:52px">Pág.</th>
+                <th style="width:65px">Legajo</th>
+                <th>Empleado y CUIL</th>
+                <th>Sueldo Neto</th>
+                <th>Archivo PDF generado</th>
+                <th style="width:205px">WhatsApp (editable)</th>
+                <th style="width:120px">Estado</th>
+                <th style="width:190px">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="batchTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: PADRÓN DE EMPLEADOS ==================== -->
+    <section class="tab-panel" id="tab-empleados">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Padrón de Empleados</h2>
+            <p class="muted">Importá un Excel/CSV con las columnas <strong>Nombre y Apellido</strong>, <strong>CUIT / CUIL</strong> y <strong>Teléfono</strong> (Legajo es opcional), o agregalos de a uno.</p>
+          </div>
+          <div class="batch-actions">
+            <a class="btn btn-secondary" href="/api/employees/template.xlsx" download>⬇ Descargar plantilla Excel</a>
+            <label class="btn btn-primary" style="cursor:pointer">
+              ⬆ Importar Excel / CSV
+              <input type="file" id="empImportInput" accept=".xlsx,.xls,.csv" hidden />
+            </label>
+            <button class="btn btn-secondary" id="btnNewEmployee">+ Nuevo empleado</button>
+            <button class="btn btn-danger" id="btnClearEmployees" title="Borra todos los empleados del padrón">Vaciar padrón</button>
+          </div>
+        </div>
+
+        <div class="table-toolbar">
+          <div class="muted" id="empStatsText"></div>
+          <input type="search" id="empSearch" class="search-input" placeholder="Filtrar empleados..." />
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:75px">Legajo</th>
+                <th>Nombre y Apellido</th>
+                <th style="width:155px">CUIT / CUIL</th>
+                <th style="width:240px">Teléfono WhatsApp</th>
+                <th style="width:150px">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="empTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: EMPRESA Y FIRMA DEL EMPLEADOR ==================== -->
+    <section class="tab-panel" id="tab-firma">
+      <div class="card">
+        <div class="card-header">
+          <h2>Empresa y Firma del Empleador</h2>
+        </div>
+        <div class="sig-layout">
+          <div>
+            <h3>Vista previa de la firma (fondo transparente aplicado)</h3>
+            <div class="checkerboard">
+              <div id="sigEmptyState" style="color:#475569;text-align:center;font-size:13px;padding:12px">
+                Todavía no cargaste una firma.<br />Subí una imagen <strong>.PNG</strong> de la firma o sello del empleador.
+              </div>
+              <img id="sigPreviewImg" class="hidden" alt="Firma procesada" />
+            </div>
+            <div class="batch-actions" style="margin-top:12px">
+              <label class="btn btn-primary" style="cursor:pointer">
+                ⬆ Subir imagen de firma (.PNG)
+                <input type="file" id="sigUploadInput" accept="image/png" hidden />
+              </label>
+              <button class="btn btn-danger hidden" id="btnDeleteSig">Quitar firma</button>
+            </div>
+          </div>
+
+          <div class="form-stack">
+            <h3>Datos de la empresa y estampado</h3>
+            <label>
+              Nombre de la empresa (aparece en el encabezado)
+              <input type="text" id="inpCompanyName" class="input" placeholder="Ej: Mi Empresa S.A." />
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="chkRemoveWhite" checked />
+              <span>Quitar fondo blanco automáticamente (dejar transparente)</span>
+            </label>
+            <label>
+              <div class="slider-head">
+                <span>Sensibilidad de borrado de fondo blanco</span>
+                <span class="slider-val"><strong id="valThreshold">246</strong></span>
+              </div>
+              <input type="range" id="rngThreshold" min="180" max="252" step="2" value="246" />
+            </label>
+            <label>
+              Formato de nombre de archivo generado
+              <input type="text" id="inpFilenamePattern" class="input" value="{NOMBRE} - {PERIODO}" />
+              <span class="hint">Variables disponibles: <code>{NOMBRE}</code>, <code>{PERIODO}</code>, <code>{LEGAJO}</code>, <code>{CUIL}</code></span>
+            </label>
+            <div>
+              <button class="btn btn-primary" id="btnSaveSigConfig">💾 Guardar configuración</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: CONFIGURACIÓN WHATSAPP (QR + META CLOUD API) ==================== -->
+    <section class="tab-panel" id="tab-whatsapp">
+      <!-- Provider Switcher -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Canal de envío de WhatsApp</h2>
+            <p class="muted">Elegí cómo enviar los recibos. Podés cambiar de número o pasar a la API oficial de Meta en cualquier momento sin perder tus empleados ni tu historial.</p>
+          </div>
+        </div>
+        <div class="provider-grid">
+          <button type="button" class="provider-card active" id="btnProviderQr" data-provider="qr">
+            <div class="provider-head">
+              <strong>📱 WhatsApp por Código QR (WhatsApp Web)</strong>
+              <span class="badge badge-ok" id="badgeProviderQr">Activo</span>
+            </div>
+            <p>Usá el WhatsApp de la empresa escaneando el QR desde el celular. Seguís usando el teléfono normalmente y cuando quieras podés vincular otro chip distinto en 1 clic.</p>
+          </button>
+
+          <button type="button" class="provider-card" id="btnProviderCloud" data-provider="cloud_api">
+            <div class="provider-head">
+              <strong>☁️ Meta WhatsApp Business Cloud API (Oficial)</strong>
+              <span class="badge badge-info" id="badgeProviderCloud">Disponible</span>
+            </div>
+            <p>Ideal para escalar cuando consigan un <strong>chip dedicado solo a RRHH</strong>: envío directo por API oficial de Meta con plantilla aprobada y sin depender de un celular encendido.</p>
+          </button>
+        </div>
+      </div>
+
+      <!-- ===== PANEL A: WHATSAPP WEB POR CÓDIGO QR ===== -->
+      <div id="panelWaQr" class="wa-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2>Vincular WhatsApp por Código QR</h2>
+            <span class="badge badge-warn" id="qrStatusBadge">Desconectado</span>
+          </div>
+
+          <div id="qrConnectedBanner" class="banner banner-ok hidden"></div>
+          <div id="qrErrorBanner" class="banner banner-err hidden"></div>
+
+          <div class="qr-stage" id="qrStage">
+            <div id="qrPlaceholder" class="qr-placeholder">
+              Hacé clic en <strong>"Conectar / Mostrar código QR"</strong> para vincular el WhatsApp de la empresa.
+            </div>
+            <img id="qrCodeImg" class="hidden" alt="Código QR de WhatsApp" />
+          </div>
+
+          <div class="batch-actions" style="margin-top:14px">
+            <button class="btn btn-primary" id="btnQrStart">🔗 Conectar / Mostrar código QR</button>
+            <button class="btn btn-secondary" id="btnQrStop">Pausar conexión</button>
+            <button class="btn btn-danger" id="btnQrLogout" title="Desvincula este número para conectar otro diferente">🔄 Cambiar de número (Cerrar sesión)</button>
+          </div>
+
+          <ol class="guide-list" style="margin-top:16px">
+            <li>Abrí <strong>WhatsApp</strong> en el celular de la empresa.</li>
+            <li>Tocá el menú (⋮ en Android o Configuración en iPhone) &rarr; <strong>Dispositivos vinculados &rarr; Vincular un dispositivo</strong>.</li>
+            <li>Apuntá la cámara al código QR de arriba. Una vez conectado, la sesión queda guardada para las próximas quincenas.</li>
+          </ol>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Mensaje y pausas de seguridad (Modo QR)</h2>
+          </div>
+          <div class="form-stack">
+            <label>
+              Texto que acompaña cada recibo PDF
+              <textarea id="qrCaptionTemplate" class="input" rows="3"></textarea>
+              <span class="hint">Variables disponibles: <code>{NOMBRE}</code> y <code>{PERIODO}</code>.</span>
+            </label>
+
+            <div class="two-col">
+              <label>
+                Pausa mínima entre envíos (segundos)
+                <input type="number" id="qrMinDelaySec" class="input" min="2" max="60" step="1" value="5" />
+              </label>
+              <label>
+                Pausa máxima entre envíos (segundos)
+                <input type="number" id="qrMaxDelaySec" class="input" min="3" max="120" step="1" value="10" />
+              </label>
+            </div>
+            <p class="hint">La app elige una pausa aleatoria entre el mínimo y máximo en cada envío para simular el ritmo humano natural y proteger la línea.</p>
+
+            <label>
+              Prefijo país por defecto (Argentina móviles = 549)
+              <input type="text" id="qrCountryCode" class="input" value="549" />
+            </label>
+
+            <div>
+              <button class="btn btn-primary" id="btnSaveQrConfig">Guardar ajustes de modo QR</button>
+            </div>
+
+            <hr class="divider" />
+
+            <h3>Enviar recibo de prueba a tu propio WhatsApp</h3>
+            <p class="hint">Envía el primer PDF del lote actual desde el número vinculado al celular que indiques para comprobar que llega perfecto.</p>
+            <div class="input-row">
+              <input type="text" id="qrTestPhone" class="input" placeholder="Ej: 11 5555-4444 o 5491155554444" />
+              <button class="btn btn-success" id="btnQrTestSend">Enviar prueba</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== PANEL B: META WHATSAPP BUSINESS CLOUD API ===== -->
+      <div id="panelWaCloudApi" class="wa-grid hidden">
+        <div class="card">
+          <div class="card-header">
+            <h2>Credenciales de WhatsApp Business Cloud API (Meta)</h2>
+          </div>
+          <div class="form-stack">
+            <label>
+              Phone Number ID (ID del número de teléfono)
+              <input type="text" id="waPhoneNumberId" class="input" placeholder="Ej: 492817364512345" />
+            </label>
+            <label>
+              Access Token (Token de acceso de Meta)
+              <div class="input-row">
+                <input type="password" id="waAccessToken" class="input" placeholder="EAAG..." />
+                <button type="button" class="btn btn-secondary" id="btnToggleToken">Mostrar</button>
+              </div>
+            </label>
+            <div class="two-col">
+              <label>
+                Versión de Graph API
+                <input type="text" id="waApiVersion" class="input" value="v22.0" />
+              </label>
+              <label>
+                Prefijo país por defecto
+                <input type="text" id="waCountryCode" class="input" value="549" />
+              </label>
+            </div>
+
+            <hr class="divider" />
+
+            <label>
+              Modo de envío
+              <select id="waSendMode" class="input">
+                <option value="template">Plantilla oficial aprobada (Template con PDF en encabezado) — Recomendado</option>
+                <option value="document">Documento directo (solo si el empleado escribió en las últimas 24 hs)</option>
+              </select>
+            </label>
+
+            <div id="waTemplateFields" class="form-stack">
+              <div class="two-col">
+                <label>
+                  Nombre exacto de la plantilla en Meta
+                  <input type="text" id="waTemplateName" class="input" placeholder="envio_recibo_sueldo" />
+                </label>
+                <label>
+                  Código de idioma
+                  <input type="text" id="waLanguageCode" class="input" placeholder="es_AR" />
+                </label>
+              </div>
+              <label>
+                Variables en el cuerpo de la plantilla
+                <select id="waTemplateBodyMode" class="input">
+                  <option value="name_and_period">2 variables: {{1}} = Nombre del empleado, {{2}} = Período</option>
+                  <option value="name_only">1 variable: {{1}} = Nombre del empleado</option>
+                  <option value="none">Sin variables de texto (solo adjunto PDF en encabezado)</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="waDocumentFields" class="form-stack hidden">
+              <label>
+                Texto acompañante (caption)
+                <textarea id="waCaptionTemplate" class="input" rows="2"></textarea>
+                <span class="hint">Usá <code>{NOMBRE}</code> y <code>{PERIODO}</code>.</span>
+              </label>
+            </div>
+
+            <label>
+              Pausa entre envíos (milisegundos)
+              <input type="number" id="waDelayMs" class="input" min="300" max="15000" step="100" value="1200" />
+            </label>
+
+            <div class="batch-actions">
+              <button class="btn btn-primary" id="btnSaveWaConfig">Guardar configuración</button>
+              <button class="btn btn-secondary" id="btnTestWaConn">🔌 Probar conexión con Meta</button>
+            </div>
+
+            <div id="waConnResult" class="banner hidden"></div>
+
+            <hr class="divider" />
+
+            <h3>Enviar recibo de prueba (Meta Cloud API)</h3>
+            <p class="hint">Envía el primer PDF del último lote procesado al número que indiques para comprobar la plantilla oficial.</p>
+            <div class="input-row">
+              <input type="text" id="waTestPhone" class="input" placeholder="Tu celular ej: 11 5555-4444 o 5491155554444" />
+              <button class="btn btn-success" id="btnTestWaSend">Enviar prueba</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step-by-step Meta Guide -->
+        <div class="card guide-card">
+          <h2>Guía rápida: cómo configurar Meta Cloud API (chip dedicado)</h2>
+          <ol class="guide-list">
+            <li>
+              <strong>Crear app en Meta for Developers:</strong><br />
+              Ingresá a <a href="https://developers.facebook.com" target="_blank" rel="noreferrer">developers.facebook.com</a>, creá una app de tipo <em>Empresa (Business)</em> y agregá el producto <strong>WhatsApp</strong>.
+            </li>
+            <li>
+              <strong>Registrar un chip dedicado y copiar Phone Number ID:</strong><br />
+              En <em>WhatsApp &rarr; Configuración de la API</em>, agregá el número dedicado a RRHH y copiá el <strong>Identificador de número de teléfono</strong> (Phone Number ID).
+            </li>
+            <li>
+              <strong>Generar un Token permanente:</strong><br />
+              En <em>Configuración del negocio &rarr; Usuarios del sistema</em>, creá un usuario Administrador, asignale tu app y generá un token permanente con <code>whatsapp_business_messaging</code> y <code>whatsapp_business_management</code>.
+            </li>
+            <li>
+              <strong>Crear la plantilla de recibo (Categoría: Utilidad):</strong><br />
+              En <em>WhatsApp Manager &rarr; Plantillas de mensaje</em>:
+              <ul>
+                <li><strong>Nombre:</strong> <code>envio_recibo_sueldo</code> | <strong>Idioma:</strong> <code>es_AR</code></li>
+                <li><strong>Encabezado:</strong> Documento</li>
+                <li><strong>Cuerpo:</strong> <code>Hola {{1}}, te enviamos tu recibo de sueldo correspondiente a {{2}}.</code></li>
+              </ul>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- PDF Preview Modal -->
+  <div class="modal-backdrop hidden" id="pdfModal">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="pdfModalTitle">Vista previa del recibo</h3>
+        <button class="btn-icon" id="btnClosePdfModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <iframe id="pdfModalFrame" title="Recibo firmado"></iframe>
+      </div>
+    </div>
+  </div>
+
+  <!-- Employee Add/Edit Modal -->
+  <div class="modal-backdrop hidden" id="empModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="empModalTitle">Nuevo empleado</h3>
+        <button class="btn-icon" id="btnCloseEmpModal">&times;</button>
+      </div>
+      <div class="modal-body form-stack" style="padding:20px">
+        <input type="hidden" id="empEditId" />
+        <label>Nombre y Apellido <input type="text" id="empEditNombre" class="input" placeholder="Ej: PEREZ JUAN CARLOS" /></label>
+        <label>CUIT / CUIL <input type="text" id="empEditCuil" class="input" placeholder="20-12345678-9" /></label>
+        <label>Teléfono WhatsApp <input type="text" id="empEditTelefono" class="input" placeholder="11 5555-4444" /></label>
+        <label>N° de Legajo (opcional) <input type="text" id="empEditLegajo" class="input" /></label>
+        <div class="batch-actions" style="justify-content:flex-end;margin-top:8px">
+          <button class="btn btn-secondary" id="btnCancelEmpModal">Cancelar</button>
+          <button class="btn btn-primary" id="btnSaveEmpModal">Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
